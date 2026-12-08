@@ -2,16 +2,23 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#161616">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1b1b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Revelar">
 <title>Revelar · editor de fotos</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23e8a34a'/%3E%3Ccircle cx='32' cy='32' r='15' fill='none' stroke='%23161616' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo"></span>Revelar</div>
-  <button class="btn" id="bImport" title="Importar fotos (Ctrl+O)">＋ Importar fotos</button>
+  <div class="brand"><img class="logo" src="icons/icon.svg" alt=""><span>Revelar</span></div>
+  <button class="btn" id="bImport" title="Importar fotos (Ctrl+O)">＋<span class="lbl"> Importar fotos</span></button>
   <div class="sep"></div>
   <button class="ico" id="bUndo" title="Desfazer (Ctrl+Z)">↶</button>
   <button class="ico" id="bRedo" title="Refazer (Ctrl+Shift+Z)">↷</button>
@@ -28,8 +35,8 @@
 </header>
 
 <main class="app">
-  <aside class="left">
-    <section class="panel open">
+  <aside class="left" id="left">
+    <section class="panel open" id="presetPanel">
       <h3>Presets <span class="hint" id="presetCount"></span></h3>
       <div class="body">
         <input class="search" id="presetSearch" placeholder="Buscar preset…">
@@ -40,7 +47,7 @@
         <div id="presetList" class="presets"></div>
       </div>
     </section>
-    <section class="panel open">
+    <section class="panel open" id="histPanel">
       <h3>Histórico <button class="link" id="bClearHist">limpar</button></h3>
       <div class="body"><ol id="history" class="history"></ol></div>
     </section>
@@ -50,8 +57,9 @@
     <div id="viewport" class="viewport">
       <div id="empty" class="empty">
         <div class="drop">
-          <div class="big">Arraste suas fotos aqui</div>
-          <div>ou <button class="link" id="bImport2">escolha no computador</button></div>
+          <div class="big desk">Arraste suas fotos aqui</div>
+          <div class="desk">ou <button class="link" id="bImport2">escolha no computador</button></div>
+          <button class="btn primary touch" id="bImport3">＋ Escolher fotos</button>
           <small>JPG, PNG, WebP (HEIC no Safari). Presets .xmp do Lightroom também podem ser arrastados.</small>
         </div>
       </div>
@@ -81,7 +89,7 @@
           <label><input type="checkbox" id="aiNoise" checked> Reduzir ruído</label>
           <label><input type="checkbox" id="aiDetail" checked> Recuperar detalhes</label>
         </div>
-        <div class="slider" id="aiAmountWrap"></div>
+        <div id="aiAmountWrap"></div>
         <div class="row gap">
           <button class="btn primary wide" id="bAI">✦ Aprimorar</button>
           <button class="btn ghost" id="bAIAll" title="Aprimorar todas as fotos importadas">Todas</button>
@@ -93,6 +101,11 @@
     <div id="panels"></div>
     <div class="resetbar"><button class="btn ghost wide" id="bReset">Redefinir tudo</button></div>
   </aside>
+  <nav class="mtabs" id="mtabs">
+    <button data-t="edit" class="on">Ajustes</button>
+    <button data-t="presets">Presets</button>
+    <button data-t="hist">Histórico</button>
+  </nav>
 </main>
 
 <input type="file" id="fileIn" accept="image/*,.heic,.heif" multiple hidden>
@@ -119,7 +132,7 @@
       <label class="field">Tamanho<select id="eSize"><option value="0">Original</option><option value="4096">Lado maior 4096 px</option><option value="2048">Lado maior 2048 px</option><option value="1920">Lado maior 1920 px</option><option value="1350">1350 px (Instagram retrato)</option><option value="1080">Lado maior 1080 px</option></select></label>
       <label class="field">Nome do arquivo<input id="eSuffix" value="-revelar"><small>acrescentado ao nome original</small></label>
     </div>
-    <label class="check"><input type="checkbox" id="eSR"> <b>Super Resolução 2×</b> — dobra a resolução com ampliação bicúbica e refinamento adaptativo de bordas (sem inventar detalhes)</label>
+    <label class="check"><input type="checkbox" id="eSR"> <span><b>Super Resolução 2×</b> — dobra a resolução com ampliação bicúbica e refinamento adaptativo de bordas (sem inventar detalhes)</span></label>
     <p class="note" id="eInfo"></p>
     <div class="row end gap"><button class="btn ghost" value="cancel">Cancelar</button><button class="btn ghost" value="all" id="eAll">Exportar todas</button><button class="btn primary" value="one" id="eOne">Exportar esta</button></div>
   </form>

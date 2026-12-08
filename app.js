@@ -11,7 +11,25 @@ const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
 const setP = (o, p, v) => { const ks = p.split('.'); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; };
 const sgn = (v, d = 0) => (v > 0 ? '+' : '') + (d ? v.toFixed(d) : Math.round(v));
 let toastT;
-function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+function toast(msg, ms = 2600, action) {
+  const t = $('#toast'); t.textContent = msg;
+  if (action) { const b = el('button', 'act', action.label); b.onclick = () => { t.classList.remove('show'); action.run(); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
+// no celular, abre a folha de compartilhar (Salvar imagem / Fotos); no computador, baixa o arquivo
+async function saveImage(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  const done = () => toast('Foto exportada'), hide = () => $('#toast').classList.remove('show');
+  if (!isTouch || !navigator.canShare?.({ files: [file] })) { download(blob, name); return done(); }
+  const share = () => navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') download(blob, name); });
+  try { await navigator.share({ files: [file] }); hide(); }
+  catch (e) {
+    if (e.name === 'AbortError') hide();
+    else if (e.name === 'NotAllowedError') toast('Foto pronta', 30000, { label: 'Salvar', run: share });
+    else { download(blob, name); done(); }
+  }
+}
 function download(blob, name) { const a = el('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 
 // ---------------- estado ----------------
@@ -280,7 +298,7 @@ function toggleCrop(force) {
   S.tool = (force ?? S.tool !== 'crop') ? 'crop' : null;
   $('#bCrop').classList.toggle('on', S.tool === 'crop');
   $('#cropBox').classList.toggle('hidden', S.tool !== 'crop');
-  if (S.tool === 'crop') { $('#cropPanel').classList.add('open'); $('#cropPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  if (S.tool === 'crop') { setMTab('edit'); $('#cropPanel').classList.add('open'); $('#cropPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   refreshUI(); requestRender();
 }
 function placeCrop() {
@@ -577,12 +595,12 @@ $('#dlgExport').addEventListener('close', async () => {
   const list = v === 'all' ? [...S.photos] : [cur()];
   for (const [i, p] of list.entries()) {
     toast(`Exportando ${i + 1}/${list.length}: ${p.name}…`, 60000);
-    try { await exportPhoto(p); } catch (e) { console.error(e); toast(`Erro ao exportar ${p.name}: ${e.message}`, 6000); return; }
+    try { await exportPhoto(p, list.length === 1); } catch (e) { console.error(e); toast(`Erro ao exportar ${p.name}: ${e.message}`, 6000); return; }
     await new Promise(r => setTimeout(r, 250));
   }
-  toast(list.length > 1 ? `${list.length} fotos exportadas` : 'Foto exportada');
+  if (list.length > 1) toast(`${list.length} fotos exportadas`);
 });
-async function exportPhoto(p) {
+async function exportPhoto(p, single) {
   const fmt = $('#eFmt').value, q = +$('#eQ').value / 100, size = +$('#eSize').value, sr = $('#eSR').checked;
   if (!expEngine) expEngine = new Engine(document.createElement('canvas'), true);
   let full = await createImageBitmap(p.file);
@@ -595,7 +613,8 @@ async function exportPhoto(p) {
   const blob = await new Promise(r => out.toBlob(r, fmt, q));
   expEngine.setSource(tiny, 1);
   const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[fmt];
-  download(blob, p.name.replace(/\.[^.]+$/, '') + ($('#eSuffix').value || '') + '.' + ext);
+  const name = p.name.replace(/\.[^.]+$/, '') + ($('#eSuffix').value || '') + '.' + ext;
+  if (single) await saveImage(blob, name); else download(blob, name);
 }
 const tiny = (() => { const c = document.createElement('canvas'); c.width = c.height = 1; return c; })();
 function resample(src, w, h) {
@@ -614,7 +633,7 @@ $('#bSync').onclick = () => {
   for (const p of S.photos) if (p !== cur()) { Object.assign(p.s, clone(set)); p.hist = p.hist.slice(0, p.hi + 1); p.hist.push({ label: 'Sincronizado', s: clone(p.s) }); p.hi = p.hist.length - 1; }
   toast(`Ajustes aplicados em ${S.photos.length - 1} foto(s)`);
 };
-$('#bImport').onclick = $('#bImport2').onclick = () => $('#fileIn').click();
+$('#bImport').onclick = $('#bImport2').onclick = $('#bImport3').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = e => { importFiles(e.target.files); e.target.value = ''; };
 $('#bUndo').onclick = () => cur() && goHist(cur().hi - 1);
 $('#bRedo').onclick = () => cur() && goHist(cur().hi + 1);
@@ -631,6 +650,22 @@ $('#bReset').onclick = () => { if (!cur()) return; cur().s = defaults(); cur().p
   addEventListener('pointermove', e => { if (d) { vp.scrollLeft = d.l - (e.clientX - d.x); vp.scrollTop = d.t - (e.clientY - d.y); } });
   addEventListener('pointerup', () => d = null);
   vp.addEventListener('dblclick', e => { if (S.tool !== 'crop' && cur() && e.target.id === 'cv') $('#bZoom').click(); });
+})();
+
+// celular: abas Ajustes / Presets / Histórico
+function setMTab(t) {
+  document.body.classList.toggle('m-presets', t === 'presets'); document.body.classList.toggle('m-hist', t === 'hist');
+  document.querySelectorAll('#mtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  requestAnimationFrame(() => { drawCurve(); drawWheels(); });
+}
+document.querySelectorAll('#mtabs button').forEach(b => b.onclick = () => setMTab(b.dataset.t));
+
+// toque: segurar o dedo na foto mostra o antes (como no Lightroom do celular)
+(() => { const cv = $('#cv'); let t = 0, held = false;
+  cv.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch' || S.zoom || S.tool === 'crop' || S.before) return; t = setTimeout(() => { held = true; setBefore(true); }, 220); });
+  const up = () => { clearTimeout(t); if (held) { held = false; setBefore(false); } };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', up);
+  cv.addEventListener('contextmenu', e => { if (isTouch) e.preventDefault(); });
 })();
 
 addEventListener('keydown', e => {
