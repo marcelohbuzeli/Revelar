@@ -17,27 +17,38 @@ function toast(msg, ms = 2600, action) {
   t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
-// no celular, abre a folha de compartilhar (Salvar imagem / Fotos); no computador, baixa o arquivo
-async function saveImage(blob, name) {
-  const file = new File([blob], name, { type: blob.type });
-  const done = () => toast('Foto exportada'), hide = () => $('#toast').classList.remove('show');
-  if (!isTouch || !navigator.canShare?.({ files: [file] })) { download(blob, name); return done(); }
-  const share = () => navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') download(blob, name); });
-  try { await navigator.share({ files: [file] }); hide(); }
-  catch (e) {
-    if (e.name === 'AbortError') hide();
-    else if (e.name === 'NotAllowedError') toast('Foto pronta', 30000, { label: 'Salvar', run: share });
-    else { download(blob, name); done(); }
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// iPhone/iPad: a única forma de um site pôr fotos na galeria é a folha de compartilhar ("Salvar imagens").
+// Computador e Android: baixa os arquivos (no Android vão para Downloads, que aparece na galeria).
+const env = { ios: isIOS };
+const canShareFiles = files => env.ios && !!navigator.canShare?.({ files });
+let pendingFiles = null;
+async function saveFiles(files) {
+  if (!canShareFiles(files)) {
+    for (const f of files) { download(f, f.name); await new Promise(r => setTimeout(r, 350)); }
+    return toast(files.length > 1 ? `${files.length} fotos exportadas` : 'Foto exportada');
   }
+  try { await navigator.share({ files }); toast(files.length > 1 ? `${files.length} fotos enviadas` : 'Foto enviada'); }
+  catch (e) {
+    if (e.name === 'AbortError') return toast('Não salvou', 20000, { label: 'Salvar de novo', run: () => askSave(files) });
+    if (e.name === 'NotAllowedError') return askSave(files); // demorou demais: o iPhone exige um toque novo
+    for (const f of files) download(f, f.name);
+  }
+}
+function askSave(files) {
+  pendingFiles = files;
+  $('#sTitle').textContent = files.length > 1 ? `${files.length} fotos prontas` : 'Foto pronta';
+  $('#sSave').textContent = files.length > 1 ? `Salvar ${files.length} fotos na galeria` : 'Salvar na galeria';
+  $('#dlgSave').showModal();
 }
 function download(blob, name) { const a = el('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 
 // ---------------- estado ----------------
 const S = { photos: [], cur: null, tool: null, zoom: false, before: false, clip: false, clipboard: null, hover: null, aiAmount: 100, lastLum: null };
 let engine;
-try { engine = new Engine($('#cv')); }
+try { engine = new Engine($('#cv'), true, { lowMem: isTouch }); }
 catch (e) { document.body.innerHTML = `<div style="padding:40px;font:16px system-ui;color:#eee">Este navegador não suporta o processamento na placa de vídeo (WebGL2). Use Chrome, Edge, Safari ou Firefox atualizados.<br><small>${e.message}</small></div>`; throw e; }
-const PREVIEW_MAX = Math.min(2400, engine.maxTex);
+const PREVIEW_MAX = Math.min(isTouch ? 1800 : 2400, engine.maxTex); // cada foto importada guarda uma prévia na memória
 const cur = () => S.cur;
 
 // ---------------- controles (sliders) ----------------
@@ -573,12 +584,15 @@ $('#bAI').onclick = () => runAI();
 $('#bAIAll').onclick = () => runAI(selectedAIGroups(), true);
 
 // ---------------- exportação ----------------
-let expEngine;
+// celular: trabalha com no máximo 4096 px no lado maior (fotos de celular já têm ~4032 px) e em 8 bits,
+// senão o navegador fica sem memória e recarrega a página no meio da exportação
+const MOBILE_SRC = 4096, MOBILE_OUT_PX = 28e6;
+const srcLimit = () => isTouch ? MOBILE_SRC : Math.min(engine.maxTex, 16384);
 function exportDims(p, sr, size) {
-  const [OW, OH] = orientedSize(p.W, p.H, p.s.rot); let w = Math.round(p.s.crop.w * OW), h = Math.round(p.s.crop.h * OH);
-  const maxSide = Math.min(engine.maxTex, 16384);
-  let k = Math.min(1, maxSide / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k);
-  let f = 1; if (sr) f = Math.min(2, engine.maxOut / Math.max(w, h), Math.sqrt(120e6 / (w * h)));
+  const [OW, OH] = orientedSize(p.W, p.H, p.s.rot);
+  const k = Math.min(1, srcLimit() / Math.max(OW, OH));
+  const w = Math.round(p.s.crop.w * OW * k), h = Math.round(p.s.crop.h * OH * k);
+  let f = 1; if (sr) f = Math.max(1, Math.min(2, engine.maxOut / Math.max(w, h), Math.sqrt((isTouch ? MOBILE_OUT_PX : 120e6) / (w * h))));
   let ow = Math.round(w * f), oh = Math.round(h * f);
   if (size && Math.max(ow, oh) > size) { const z = size / Math.max(ow, oh); ow = Math.round(ow * z); oh = Math.round(oh * z); }
   return { f, ow, oh };
@@ -590,37 +604,54 @@ function updExportInfo() {
 }
 ['#eSR', '#eSize', '#eQ', '#eFmt'].forEach(s => $(s).addEventListener('input', updExportInfo));
 $('#bExport').onclick = () => { if (!cur()) return toast('Importe uma foto primeiro'); updExportInfo(); $('#dlgExport').showModal(); };
+let exporting = false;
 $('#dlgExport').addEventListener('close', async () => {
-  const v = $('#dlgExport').returnValue; if (v !== 'one' && v !== 'all') return;
+  const v = $('#dlgExport').returnValue; if ((v !== 'one' && v !== 'all') || exporting) return;
   const list = v === 'all' ? [...S.photos] : [cur()];
-  for (const [i, p] of list.entries()) {
-    toast(`Exportando ${i + 1}/${list.length}: ${p.name}…`, 60000);
-    try { await exportPhoto(p, list.length === 1); } catch (e) { console.error(e); toast(`Erro ao exportar ${p.name}: ${e.message}`, 6000); return; }
-    await new Promise(r => setTimeout(r, 250));
-  }
-  if (list.length > 1) toast(`${list.length} fotos exportadas`);
+  exporting = true; $('#bExport').disabled = true;
+  const files = [];
+  try {
+    for (const [i, p] of list.entries()) {
+      toast(`Exportando ${i + 1}/${list.length}: ${p.name}…`, 120000);
+      try { files.push(await exportPhoto(p)); }
+      catch (e) { console.error(e); toast(`Erro ao exportar ${p.name}: ${e.message}`, 6000); break; }
+      await new Promise(r => setTimeout(r, isTouch ? 400 : 150)); // dá tempo do navegador liberar a memória
+    }
+  } finally { exporting = false; $('#bExport').disabled = false; }
+  if (files.length) await saveFiles(files);
 });
-async function exportPhoto(p, single) {
+$('#sSave').onclick = e => {
+  e.preventDefault(); const files = pendingFiles; pendingFiles = null; $('#dlgSave').close();
+  if (!files) return;
+  navigator.share({ files }).then(() => toast(files.length > 1 ? `${files.length} fotos enviadas` : 'Foto enviada'))
+    .catch(err => { if (err.name === 'AbortError') toast('Não salvou', 20000, { label: 'Salvar de novo', run: () => askSave(files) }); else files.forEach(f => download(f, f.name)); });
+};
+async function exportPhoto(p) {
   const fmt = $('#eFmt').value, q = +$('#eQ').value / 100, size = +$('#eSize').value, sr = $('#eSR').checked;
-  if (!expEngine) expEngine = new Engine(document.createElement('canvas'), true);
-  let full = await createImageBitmap(p.file);
-  const lim = Math.min(expEngine.maxTex, 16384);
-  if (Math.max(full.width, full.height) > lim) { const k = lim / Math.max(full.width, full.height); const r = await createImageBitmap(full, { resizeWidth: Math.round(full.width * k), resizeHeight: Math.round(full.height * k), resizeQuality: 'high' }); full.close(); full = r; }
-  expEngine.setSource(full, Math.min(full.width, full.height)); full.close();
-  const { f, ow, oh } = exportDims(p, sr, size);
-  let out = expEngine.renderExport(p.s, f);
-  if (out.width !== ow || out.height !== oh) out = resample(out, ow, oh);
-  const blob = await new Promise(r => out.toBlob(r, fmt, q));
-  expEngine.setSource(tiny, 1);
-  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[fmt];
-  const name = p.name.replace(/\.[^.]+$/, '') + ($('#eSuffix').value || '') + '.' + ext;
-  if (single) await saveImage(blob, name); else download(blob, name);
+  // um motor novo por foto, destruído no fim: a memória da placa de vídeo é devolvida na hora
+  const eng = new Engine(document.createElement('canvas'), true, { lowMem: isTouch });
+  let full = null, out = null;
+  try {
+    full = await createImageBitmap(p.file);
+    const lim = Math.min(eng.maxTex, srcLimit());
+    if (Math.max(full.width, full.height) > lim) { const k = lim / Math.max(full.width, full.height); const r = await createImageBitmap(full, { resizeWidth: Math.round(full.width * k), resizeHeight: Math.round(full.height * k), resizeQuality: 'high' }); full.close(); full = r; }
+    eng.setSource(full, Math.min(full.width, full.height)); full.close(); full = null;
+    const { f, ow, oh } = exportDims(p, sr, size);
+    out = eng.renderExport(p.s, f);
+    if (out.width !== ow || out.height !== oh) { const r = resample(out, ow, oh); eng.destroy(); out = r; }
+    const blob = await new Promise((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('memória insuficiente')), fmt, q));
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[fmt];
+    return new File([blob], p.name.replace(/\.[^.]+$/, '') + ($('#eSuffix').value || '') + '.' + ext, { type: fmt });
+  } finally {
+    full?.close?.(); eng.destroy();
+    if (out && out !== eng.canvas) out.width = out.height = 0;
+  }
 }
-const tiny = (() => { const c = document.createElement('canvas'); c.width = c.height = 1; return c; })();
 function resample(src, w, h) {
   let c = src;
-  while (c.width / 2 > w) { const n = document.createElement('canvas'); n.width = Math.round(c.width / 2); n.height = Math.round(c.height / 2); const x = n.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, n.width, n.height); c = n; }
-  const o = document.createElement('canvas'); o.width = w; o.height = h; const x = o.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, h); return o;
+  const drop = x => { if (x !== src) x.width = x.height = 0; }; // libera as etapas intermediárias
+  while (c.width / 2 > w) { const n = document.createElement('canvas'); n.width = Math.round(c.width / 2); n.height = Math.round(c.height / 2); const x = n.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, n.width, n.height); drop(c); c = n; }
+  const o = document.createElement('canvas'); o.width = w; o.height = h; const x = o.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, h); drop(c); return o;
 }
 
 // ---------------- barra superior e atalhos ----------------
@@ -699,4 +730,4 @@ buildPanels();
 renderPresets();
 renderHistory();
 refreshUI();
-window.__revelar = { S, engine, importFiles }; // para testes
+window.__revelar = { S, engine, importFiles, env }; // para testes

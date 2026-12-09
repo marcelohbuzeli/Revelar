@@ -283,11 +283,11 @@ export function straightScale(W, H, deg) {
 }
 
 export class Engine {
-  constructor(canvas, preserve = true) {
+  constructor(canvas, preserve = true, opts = {}) {
     const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: preserve, antialias: false, alpha: false });
     if (!gl) throw new Error('Seu navegador não suporta WebGL2.');
     this.gl = gl; this.canvas = canvas;
-    this.half = !!gl.getExtension('EXT_color_buffer_float');
+    this.half = !opts.lowMem && !!gl.getExtension('EXT_color_buffer_float'); // lowMem: 8 bits, metade da memória (celular)
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
     this.maxOut = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), vp[0], vp[1], this.maxTex);
@@ -317,14 +317,14 @@ export class Engine {
   free(x) { if (!x) return; this.gl.deleteTexture(x.t); this.gl.deleteFramebuffer(x.fb); }
   setSource(img, fullShort) {
     const gl = this.gl;
-    ['raw', 'den', 'bsT', 'bs', 'bmT', 'bm', 'q', 'blT', 'bl', 'mid'].forEach(k => { this.free(this[k]); this[k] = null; });
+    ['raw', 'den', 'tmp', 'bs', 'bm', 'q', 'blT', 'bl', 'mid'].forEach(k => { this.free(this[k]); this[k] = null; });
     const W = img.width, H = img.height; this.W = W; this.H = H;
     this.fullShort = fullShort || Math.min(W, H);
     this.raw = this.newTex(W, H, false);
     gl.bindTexture(gl.TEXTURE_2D, this.raw.t);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    for (const k of ['den', 'bsT', 'bs', 'bmT', 'bm']) this[k] = this.newTex(W, H);
+    for (const k of ['den', 'tmp', 'bs', 'bm']) this[k] = this.newTex(W, H);
     const qw = Math.max(1, Math.round(W / 4)), qh = Math.max(1, Math.round(H / 4));
     for (const k of ['q', 'blT', 'bl']) this[k] = this.newTex(qw, qh);
     this.detailKey = '';
@@ -357,8 +357,8 @@ export class Engine {
     this.tex('uSrc', 0, this.raw.t); this.f('uTexel', 1 / this.W, 1 / this.H);
     this.f('uNrL', s.nrLuma / 100); this.f('uNrC', s.nrColor / 100); this.f('uScale', sc);
     this.draw(this.den, this.W, this.H);
-    this.blur(this.den, this.bsT, this.bs, s.sharpenRadius * sc);
-    this.blur(this.den, this.bmT, this.bm, Math.max(1.2, short * 0.0035));
+    this.blur(this.den, this.tmp, this.bs, s.sharpenRadius * sc);
+    this.blur(this.den, this.tmp, this.bm, Math.max(1.2, short * 0.0035));
     this.use(this.P.down); this.tex('uSrc', 0, this.den.t); this.f('uOut', this.q.w, this.q.h); this.draw(this.q, this.q.w, this.q.h);
     this.blur(this.q, this.blT, this.bl, Math.max(2, short / 4 * 0.03));
   }
@@ -399,6 +399,12 @@ export class Engine {
     this.f('uGrain', s.grain / 100); this.f('uGrainSize', s.grainSize / 100); this.f('uGrainRough', s.grainRough / 100); this.f('uShort', Math.min(w, h) * (this.fullShort / Math.min(this.W, this.H)) * (o.maxSide ? 1 : 1));
     this.draw(o.target || null, w, h);
     return [w, h];
+  }
+  // libera toda a memória da placa de vídeo na hora (o navegador do celular demora a recolher sozinho)
+  destroy() {
+    ['raw', 'den', 'tmp', 'bs', 'bm', 'q', 'blT', 'bl', 'mid', 'histT', 'lut'].forEach(k => { this.free(this[k]); this[k] = null; });
+    this.canvas.width = this.canvas.height = 1;
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
   // histograma: renderiza pequeno e lê os pixels
   histogram(s) {
