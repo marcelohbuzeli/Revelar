@@ -248,3 +248,7 @@ input[type=checkbox] { accent-color: var(--acc); }
   .mtabs { grid-column: 2; } .left, .right { grid-column: 2; }
   .film { display: none; }
 }
+
+/* login */
+body.fechado>header,body.fechado>main{visibility:hidden}
+#conta{--login-ac:#e2a95c;--login-ink:#1b1b1b;--login-link:#e9c08a;--login-bg:#121212;font-family:system-ui,-apple-system,Helvetica,Arial,sans-serif}
